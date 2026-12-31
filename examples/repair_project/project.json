@@ -1,0 +1,15 @@
+{
+  "id": "af1b9211-2bde-4314-889c-d9cb66d139da",
+  "name": "分批库存汇总 · AI 修复示例",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "fengbai": {
+    "schema": 1,
+    "ready": true,
+    "mode": "replay",
+    "goal": "按批次格式汇总库存，必须包含旧版和新版批次。",
+    "fields": {
+      "quantity": "units"
+    }
+  }
+}

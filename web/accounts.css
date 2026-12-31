@@ -1,0 +1,58 @@
+/* Vault forms, table and native dialogs are isolated from the task pages. */
+#accountsPage {min-width:0;color:var(--fg)}
+#accountsPage .vaultHeading,
+#accountsPage .vaultToolbar {display:flex;align-items:center;justify-content:space-between;gap:16px}
+#accountsPage .vaultHeading {margin-bottom:24px}
+#accountsPage h1,#accountsPage h2 {margin:0}
+#accountsPage h2 {font-size:17px;line-height:1.4}
+#accountsPage .vaultHeading p,
+#accountsPage .vaultNote,
+#accountsPage .vaultForm p,
+#accountsPage .vaultForm small {color:var(--weak);margin:6px 0 0;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+#accountsPage .vaultNote {margin-top:14px}
+#accountsPage .vaultToolbar {padding:16px 20px}
+#accountsPage .vaultForm {display:grid;gap:16px;min-width:0}
+#accountsPage .vaultForm label {display:grid;gap:7px;font-size:13px;font-weight:550;min-width:0}
+#accountsPage input {min-width:0;width:100%;box-sizing:border-box;padding:10px 12px;font:inherit;font-weight:400;font-size:14px;color:var(--fg);background:var(--paper);border:1px solid var(--rule);border-radius:8px}
+#accountsPage input:focus-visible {outline:2px solid var(--red);outline-offset:1px}
+#accountsPage [role=alert] {font-size:13px;color:var(--red)}
+#accountsPage [role=alert]:empty {display:none}
+#accountsPage .vaultGlyph {display:grid;place-items:center;width:46px;height:46px;border-radius:14px;background:var(--soft);color:var(--red)}
+#accountsPage .vaultGlyph svg {width:24px;height:24px}
+#accountsPage #vaultGate {max-width:450px;margin:clamp(24px,7vh,80px) auto 0;padding:32px;box-shadow:0 8px 32px #1e2d4408}
+#accountsPage #vaultGate h2 {font-size:20px}
+#accountsPage #vaultGate p {margin-top:-8px}
+#accountsPage #vaultGate .primary {margin-top:3px;min-height:42px}
+#accountsPage #vaultDialog {width:min(480px,94vw);padding:24px;max-height:92vh;box-sizing:border-box;margin:auto;color:var(--fg);background:var(--paper);border:1px solid var(--rule);border-radius:16px;box-shadow:0 14px 60px #1e2d4426}
+#accountsPage #vaultDialog::backdrop {background:#18213266}
+#accountsPage .vaultTitle {margin-bottom:18px}
+#accountsPage .vaultActions {justify-content:flex-end}
+#accountsPage #vaultNotice {color:var(--weak)}
+#accountsPage .vaultSearch {position:relative;width:min(100%,290px)}
+#accountsPage .vaultSearch svg {position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--weak);pointer-events:none}
+#accountsPage #vaultSearch {padding-left:36px;font-size:13px}
+#accountsPage #vaultRows {overflow-x:auto}
+#accountsPage #vaultRows table {border-collapse:collapse;width:100%;font-size:13px}
+#accountsPage #vaultRows :is(td,th) {border-top:1px solid var(--rule);padding:14px 16px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+#accountsPage #vaultRows th {background:var(--soft);color:var(--weak);font-size:12px;white-space:nowrap;font-weight:500}
+#accountsPage #vaultRows td:nth-child(4) {max-width:220px;color:var(--weak)}
+#accountsPage #vaultRows td:nth-child(5) {color:var(--weak);font-size:12px;min-width:105px}
+#accountsPage #vaultRows td:first-child {min-width:115px}
+#accountsPage #vaultRows td:nth-child(2) span {max-width:220px;min-width:64px}
+#accountsPage #vaultRows a {display:block;width:fit-content;font-size:12px;color:var(--weak);margin-top:3px;text-decoration:none}
+#accountsPage #vaultRows .row {gap:10px}
+#accountsPage #vaultRows .vaultLink {cursor:pointer;white-space:nowrap;color:var(--red);background:transparent;padding:3px 0;border:0;font:inherit}
+#accountsPage #vaultRows [data-account=delete] {color:var(--weak)}
+#accountsPage #vaultRows :is(a,.vaultLink):hover {text-decoration:underline;color:var(--red)}
+#accountsPage .vaultMask {font:14px ui-monospace,monospace;letter-spacing:1px;min-width:70px;max-width:220px;white-space:pre-wrap}
+#accountsPage .vaultMask.secretVisible {letter-spacing:normal;max-height:82px;overflow:auto;user-select:all}
+@media(max-width:960px) {
+  #accountsPage #vaultGate {padding:22px}
+  #accountsPage #vaultRows :is(table,tbody,tr) {display:block}
+  #accountsPage #vaultRows thead {display:none}
+  #accountsPage #vaultRows tr {padding:12px 16px;border-top:1px solid var(--rule)}
+  #accountsPage #vaultRows tr td:nth-child(n) {display:block;min-width:0;max-width:none;padding:6px 0 6px 78px;position:relative;border:0;min-height:20px}
+  #accountsPage #vaultRows td::before {position:absolute;left:0;top:7px;content:attr(data-label);color:var(--weak);font-size:12px}
+  #accountsPage #vaultRows td .row {flex-wrap:wrap}
+  #accountsPage #vaultRows td span {max-width:100%}
+}

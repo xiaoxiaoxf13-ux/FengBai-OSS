@@ -1,0 +1,21 @@
+.projectOverview{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:18px 0}
+.launchpad,.projectBlock{padding:20px 23px}
+.launchpad:first-child{background:linear-gradient(115deg,#fff7f2 0%,#fff 80%);border-color:#efd8cf}
+.launchpad:last-child{background:linear-gradient(115deg,#f0f5ff 0%,#fff 90%);border-color:#d6e2fb}
+.launchpad:last-child :is(.eyebrow,.link){color:#3466b7}
+.launchpad h2{font-size:19px;overflow-wrap:anywhere;margin:10px 0 6px}
+.launchpad .eyebrow{font-size:13px}
+.projectBlock{margin-top:18px}
+.projectRow{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--rule);gap:12px;margin-top:15px;padding-top:15px;flex-wrap:wrap;overflow-wrap:anywhere}
+.projectRow p{margin-top:4px}
+.hint{margin-top:14px}
+.deviceInput{display:grid;gap:6px;font-size:13px}
+.deviceInput input{min-width:0;width:100%}
+#opError{color:var(--red)}
+#opError:empty{display:none}
+#modal pre{overflow:auto;max-height:32vh}
+#modal code{font-size:12px}
+#modal .dialogBody{grid-template-columns:minmax(0,1fr)}
+body>aside{overflow:auto}
+@media(max-width:1000px){.projectOverview{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:680px){.launchpad,.projectBlock{padding:16px}.projectOverview{gap:12px}}

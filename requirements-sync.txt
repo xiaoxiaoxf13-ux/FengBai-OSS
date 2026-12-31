@@ -1,0 +1,2 @@
+# Only the controller needs this dependency to listen for paired devices.
+cryptography>=42

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>枫白工作台</title>
+  <link rel="icon" href="/leaf.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/accounts.css">
+  <link rel="stylesheet" href="/projects.css">
+  <script src="/projects.js" defer></script>
+  <script src="/accounts.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <aside>
+    <a class="brand row" href="#home"><img src="/leaf.svg" width="34" height="36" alt="">枫白工作台</a>
+    <div class="navgroup">工作空间</div>
+    <nav id="nav" aria-label="工作空间"></nav>
+    <div class="sidefoot">
+      <p class="row"><i id="pulse"></i><b id="online">正在连接</b></p>
+      <span id="version">本机版</span>
+    </div>
+  </aside>
+  <main>
+    <header class="between">
+      <div class="crumb row">枫白工作台 <span>/</span> <b id="title">工作台</b></div>
+      <div class="row"><span id="sync"></span><button class="btn small" id="refresh">刷新</button></div>
+    </header>
+    <div id="warning" role="alert" hidden></div>
+    <section id="view"><div class="empty">正在读取本机任务…</div></section>
+  </main>
+  <dialog id="modal" aria-labelledby="dialogTitle"></dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
