@@ -19,8 +19,41 @@ def require(condition):
 
 
 def assign(db, device, row):
+    now_ts = time.time()
     db.execute("""INSERT OR REPLACE INTO targets VALUES(?,?,?,?,'pending',?)""",
-               (device, row["project"], row["version"], row["digest"], time.time()))
+               (device, row["project"], row["version"], row["digest"], now_ts))
+    db.execute("""INSERT OR REPLACE INTO target_history VALUES(?,?,?,?,?)""",
+               (device, row["project"], row["version"], row["digest"], now_ts))
+
+
+_SCHEMA_LEAVES = frozenset({"int", "float", "bool", "null", "str", "num_str", "empty_str", "nested"})
+_SCHEMA_SAFE_KEY = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,31}$")
+_SCHEMA_DYNAMIC_KEY = re.compile(
+    r"\d{3,}|^[0-9a-fA-F]{12,}$|^(?:cust|customer|client|person|user|uid|oid|order|acct|account|member|buyer|seller|emp|staff|phone|tel|mail|email)[-_]",
+    re.I,
+)
+
+
+def validate_safe_skeleton(schema, depth=0):
+    """Ensure a reported schema skeleton contains only abstract type tags and safe keys."""
+    if depth == 0:
+        encoded = json.dumps(schema, ensure_ascii=False, allow_nan=False)
+        require(len(encoded.encode("utf-8")) <= 16384)
+    require(depth <= 4)
+    if isinstance(schema, str):
+        require(schema in _SCHEMA_LEAVES)
+        return
+    if isinstance(schema, list):
+        require(len(schema) <= 1)
+        for item in schema:
+            validate_safe_skeleton(item, depth + 1)
+        return
+    require(isinstance(schema, dict) and len(schema) <= 32)
+    for k, v in schema.items():
+        require(isinstance(k, str))
+        if k != "<dynamic_key>":
+            require(bool(_SCHEMA_SAFE_KEY.fullmatch(k)) and not _SCHEMA_DYNAMIC_KEY.search(k))
+        validate_safe_skeleton(v, depth + 1)
 
 
 def safe_result(value):
@@ -36,11 +69,15 @@ def safe_result(value):
         result[key] = n
     if result["repaired"]:
         p = value.get("patch")
-        require(result["status"] == "success" and result["validated"] and result["tests"] > 0
+        require(result["status"] == "success" and result["validated"]
                 and isinstance(p, dict) and type(p.get("line")) is int and 0 < p["line"] <= 16384)
-        require(all(isinstance(p.get(k), str) and 0 < len(p[k]) <= 2048 and len(p[k].splitlines()) == 1
-                    for k in ("error", "before", "after")))
+        require(isinstance(p.get("error"), str) and 0 < len(p["error"]) <= 64 and len(p["error"].splitlines()) == 1)
+        require(isinstance(p.get("before"), str) and 0 < len(p["before"]) <= 2048 and len(p["before"].splitlines()) == 1)
+        require(isinstance(p.get("after"), str) and 0 < len(p["after"]) <= 8192)
         result["patch"] = {k: p[k] for k in ("error", "line", "before", "after")}
+        if value.get("schema") is not None:
+            validate_safe_skeleton(value["schema"])
+            result["schema"] = value["schema"]
     return result
 
 
@@ -136,6 +173,13 @@ class SyncCenter:
             target = db.execute("""SELECT state FROM targets WHERE device=? AND project=?
                                     AND version=? AND digest=?""", (device, p, v, digest)).fetchone()
             if not target:
+                if action == "report":
+                    hist = db.execute("""SELECT 1 FROM target_history WHERE device=? AND project=?
+                                         AND version=? AND digest=?""", (device, p, v, digest)).fetchone()
+                    if hist:
+                        # Archive offline historical run reports without auto-publishing stale patches.
+                        self.save_report(db, device, payload, force_stale=True)
+                        return {"accepted": True}
                 return {"accepted": False, "stale": True}
             if action == "receipt":
                 state = payload["state"]
@@ -149,13 +193,14 @@ class SyncCenter:
             return {"accepted": True}
 
     @staticmethod
-    def save_report(db, device, payload):
+    def save_report(db, device, payload, force_stale=False):
         rid = payload["id"]
         require(isinstance(rid, str) and re.fullmatch("[0-9a-f]{32}", rid))
         result = safe_result(payload["result"])
+        review = "stale" if (force_stale and result["repaired"]) else ("pending" if result["repaired"] else "none")
         db.execute("INSERT OR IGNORE INTO reports VALUES(?,?,?,?,?,?,?,?)",
                    (rid, device, payload["project"], payload["version"], payload["digest"],
-                    json.dumps(result), "pending" if result["repaired"] else "none", time.time()))
+                    json.dumps(result), review, time.time()))
 
     def record(self, row, rid, result):
         payload = dict(meta(row), action="report", id=rid, result=safe_result(result))

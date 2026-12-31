@@ -28,12 +28,14 @@ MAX_PART = 120
 MAX_DEPTH = 16
 
 LOCK_FILES = frozenset({"requirements.lock", "poetry.lock", "Pipfile.lock", "uv.lock", "pdm.lock", "pylock.toml"})
-ROOT_ALLOWED = frozenset({"project.json", "requirements.txt"}) | LOCK_FILES
+ROOT_ALLOWED = frozenset({"project.json", "requirements.txt"})
+RESOURCE_EXTS = frozenset({".json", ".toml", ".yaml", ".yml", ".sql", ".csv", ".txt"})
 
 IGNORED_DIRS = frozenset({
     "__pycache__", "venv", "env", "virtualenv", "node_modules", "site-packages", "build", "dist",
     ".git", ".hg", ".svn", ".idea", ".vscode", ".pytest_cache", ".mypy_cache", ".ruff_cache",
     ".tox", ".nox", "wheels", ".eggs", "htmlcov",
+    "private", "runs", "releases", "secrets", "credentials", "logs",
 })
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -135,13 +137,48 @@ def _validate_names(names: Iterable[str]) -> None:
             raise ValueError("包内路径文件与目录冲突")
 
 
-def _allowed_member(rel: str) -> bool:
+def _allowed_member(rel: str, declared_resources: set[str] | None = None) -> bool:
     parts = rel.split("/")
-    if any(part.startswith(".") for part in parts):
+    if any(part.startswith(".") or part.lower() in IGNORED_DIRS for part in parts):
         return False
-    if len(parts) == 1 and rel in ROOT_ALLOWED:
+    name = parts[-1].lower()
+    if name in LOCK_FILES:
+        return False
+    if len(parts) == 1 and name in ROOT_ALLOWED:
         return True
-    return parts[-1].lower().endswith(".py")
+    if name.endswith(".py"):
+        return True
+    if declared_resources is not None and rel in declared_resources:
+        return any(name.endswith(ext) for ext in RESOURCE_EXTS)
+    return False
+
+
+def _declared_resources(raw_manifest: bytes) -> set[str]:
+    try:
+        meta = json.loads(raw_manifest.decode("utf-8-sig"))
+    except Exception:
+        return set()
+    if not isinstance(meta, dict):
+        return set()
+    fb = meta.get("fengbai", {})
+    if not isinstance(fb, dict):
+        return set()
+    res = fb.get("resources", [])
+    if not isinstance(res, list) or len(res) > 100:
+        raise ValueError("project.json 的 fengbai.resources 字段无效")
+    allowed = set()
+    for item in res:
+        if not isinstance(item, str):
+            raise ValueError("fengbai.resources 项必须是相对路径字符串")
+        _check_rel(item)
+        parts = item.split("/")
+        if any(p.startswith(".") or p.lower() in IGNORED_DIRS for p in parts):
+            raise ValueError(f"不允许打包私有或隐藏资源路径: {item}")
+        low = parts[-1].lower()
+        if not any(low.endswith(ext) for ext in RESOURCE_EXTS):
+            raise ValueError(f"不支持的资源文件类型: {item}")
+        allowed.add(item)
+    return allowed
 
 
 def _read_limited(path: Path, limit: int, message: str) -> bytes:
@@ -205,8 +242,11 @@ def _looks_secret(value: str) -> bool:
 
 def _scan_secrets(rel: str, data: bytes) -> None:
     text = data.decode("utf-8", "replace")
-    if (re.search(r"""(?i)\b(?:session_id|access_token|cookie)\b["']?\s*[:=]\s*["']?[a-z0-9._%+/=-]{6,}""",text)
-            or re.search(r'(?<![a-zA-Z0-9])(?:1[3-9]\d{9}|[1-9]\d{5}(?:19|20)\d{2}[01]\d[0-3]\d\d{3}[\dXx])(?![a-zA-Z0-9])',text)):
+    is_data_file = not rel.lower().endswith(".py")
+    if (re.search(r"""(?i)\b(?:session_id|access_token|cookie)\b["']?\s*[:=]\s*["']?[a-z0-9._%+/=-]{6,}""", text)
+            or re.search(r'(?<![a-zA-Z0-9])[1-9]\d{5}(?:19|20)\d{2}[01]\d[0-3]\d\d{3}[\dXx](?![a-zA-Z0-9])', text)
+            or re.search(r"""(?i)["']?(?:phone|mobile|tel|手机|电话|联系方式)["']?\s*[:=,]\s*["']?1[3-9]\d{9}\b""", text)
+            or (is_data_file and re.search(r'(?<![a-zA-Z0-9])1[3-9]\d{9}(?![a-zA-Z0-9])', text))):
         raise ValueError(f"检测到疑似会话或个人信息: {rel}")
     for rx in _TOKEN_PATTERNS:
         if rx.search(text):
@@ -234,7 +274,7 @@ def _rmtree_quiet(path: Path) -> None:
 
 # ---------------------------------------------------------------- build
 
-def _collect(folder: Path) -> dict[str, bytes]:
+def _collect(folder: Path, declared_resources: set[str] | None = None) -> dict[str, bytes]:
     result: dict[str, bytes] = {}
     total = 0
     stack = [(folder, "")]
@@ -264,7 +304,7 @@ def _collect(folder: Path) -> dict[str, bytes]:
                     raise ValueError("包内目录层级过深")
                 stack.append((e.path, rel + "/"))
             elif is_file:
-                if e.name.startswith(".") or not _allowed_member(rel):
+                if e.name.startswith(".") or not _allowed_member(rel, declared_resources):
                     continue
                 if len(result) >= MAX_MEMBERS:
                     raise ValueError("包内文件数量超过上限")
@@ -296,7 +336,12 @@ def build(folder: Path) -> tuple[dict, bytes]:
     manifest_path = folder / "project.json"
     if _linked(manifest_path) or not manifest_path.is_file():
         raise ValueError("缺少普通的 project.json")
-    collected = _collect(folder)
+    raw_manifest = _read_limited(manifest_path, MAX_MANIFEST, "project.json 超过 64 KB")
+    resources = _declared_resources(raw_manifest)
+    collected = _collect(folder, resources)
+    missing_res = resources - set(collected)
+    if missing_res:
+        raise ValueError(f"声明的资源文件不存在: {sorted(missing_res)[0]}")
     if "project.json" not in collected:
         raise ValueError("缺少 project.json")
     meta = _parse_manifest(collected["project.json"])
@@ -352,8 +397,6 @@ def _verify_blob(project: str, digest: str, blob) -> dict:
                 raise ValueError("压缩包包含加密条目")
             if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
                 raise ValueError("压缩包使用了不支持的压缩方式")
-            if not _allowed_member(name):
-                raise ValueError("压缩包包含不允许的文件")
             if info.file_size < 0:
                 raise ValueError("压缩包条目大小无效")
             names.append(name)
@@ -378,6 +421,10 @@ def _verify_blob(project: str, digest: str, blob) -> dict:
             data[info.filename] = chunk
     if "project.json" not in data:
         raise ValueError("压缩包缺少 project.json")
+    resources = _declared_resources(data["project.json"])
+    for name in names:
+        if not _allowed_member(name, resources):
+            raise ValueError("压缩包包含不允许的文件")
     meta = _parse_manifest(data["project.json"])
     if meta["project"] != project:
         raise ValueError("压缩包项目 ID 与目标不一致")
@@ -455,6 +502,10 @@ def _check_dependencies(data: dict[str, bytes]) -> None:
 # ---------------------------------------------------------------- install filesystem
 
 def _scan_dir(base: Path) -> tuple[dict[str, bytes], set[str]]:
+    manifest_file = base / "project.json"
+    resources = set()
+    if manifest_file.is_file() and not _linked(manifest_file):
+        resources = _declared_resources(_read_limited(manifest_file, MAX_MANIFEST, "project.json 超过 64 KB"))
     data: dict[str, bytes] = {}
     dirs: set[str] = set()
     total = 0
@@ -480,7 +531,7 @@ def _scan_dir(base: Path) -> tuple[dict[str, bytes], set[str]]:
                 dirs.add(rel)
                 stack.append((e.path, rel + "/"))
             elif is_file:
-                if not _allowed_member(rel):
+                if not _allowed_member(rel, resources):
                     raise ValueError("目录包含不允许的文件")
                 _check_rel(rel)
                 content = _read_limited(Path(e.path), MAX_PACKAGE - total, "目录内容超过 4 MiB 限制")

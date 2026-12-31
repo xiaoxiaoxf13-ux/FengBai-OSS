@@ -19,6 +19,8 @@ FILES = (
     "project_store.py", "project_control.py", "web/projects.js", "web/projects.css",
     "tests/test_managed.py", "tests/test_project_runs.py", "tests/test_provider.py",
     "tests/test_transport.py", "tests/test_sync_center.py",
+    "fengbai_sdk.py", "challenge.py", "examples/quickstart_heal.py",
+    "tests/test_v03_features.py",
     "examples/repair_project/project.json", "examples/repair_project/main.py",
     "examples/repair_project/requirements.txt", "examples/repair_project/validation.py",
     "examples/repair_project/modules/__init__.py", "examples/repair_project/modules/job.py",

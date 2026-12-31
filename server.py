@@ -11,6 +11,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import account_store
+import challenge
+import fengbai_sdk
+import model_provider
 import project_control
 from project_store import Stale
 from sync_transport import TransportError
@@ -72,27 +75,53 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self._dispatch(True)
 
+    def _drain(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return
+        remaining = min(max(length, 0), 65536)
+        while remaining > 0:
+            chunk = self.rfile.read(min(remaining, 16384))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+
+    def _reject(self, post, status, message):
+        if post:
+            self._drain()
+        return self.send(status, {"error": message})
+
     def _dispatch(self, post):
         origin = self.server.origin
         headers = self.headers
         landing = not post and self.path == "/" and headers.get("Sec-Fetch-Mode") == "navigate"
         if (headers.get("Host") != origin[7:] or headers.get("Origin", origin) != origin
                 or (not landing and headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin"))):
-            return self.send(403, {"error": "仅支持本机工作台访问。"})
+            return self._reject(post, 403, "仅支持本机工作台访问。")
         try:
             if not post:
                 return self._get()
             if (headers.get("Origin") != origin or headers.get_content_type() != "application/json"
                     or headers.get("Transfer-Encoding") or len(headers.get_all("Content-Length", [])) != 1):
-                return self.send(403, {"error": "请求来源或类型不正确。"})
+                return self._reject(post, 403, "请求来源或类型不正确。")
             stopping = self.path == "/api/stop"
             key = self.server.shutdown_key if stopping else self.server.csrf
             if not secrets.compare_digest(headers.get("X-FengBai-Token", "").encode(), key.encode()):
-                return self.send(403, {"error": "会话已更新，请刷新页面。"})
+                return self._reject(post, 403, "会话已更新，请刷新页面。")
             size = int(headers["Content-Length"])
-            limit = account_store.MAX_BODY if self.path == "/api/accounts/save" else 2048
+            if self.path == "/api/accounts/save":
+                limit = account_store.MAX_BODY
+            elif self.path == "/api/env_check":
+                limit = fengbai_sdk.MAX_SCRIPT_BYTES + 2048
+            elif self.path == "/api/challenge":
+                limit = 12288
+            elif self.path == "/api/projects":
+                limit = 4096
+            else:
+                limit = 2048
             if not 0 < size <= limit:
-                return self.send(413, {"error": "请求长度超出范围。"})
+                return self._reject(post, 413, "请求长度超出范围。")
             body = json.loads(self.rfile.read(size).decode("utf-8"))
             if not isinstance(body, dict):
                 raise ValueError()
@@ -101,6 +130,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         except (Conflict, Stale, TransportError) as exc:
             self.send(409, {"error": str(exc)})
+        except model_provider.ModelError as exc:
+            self.send(400, {"error": str(exc)})
         except LookupError:
             self.send(409, {"error": "数据已更新，请刷新后重试。"})
         except (ValueError, TypeError, RecursionError, OverflowError):
@@ -135,6 +166,19 @@ class Handler(BaseHTTPRequestHandler):
         app = self.server.app
         if self.path == "/api/projects":
             return self.send(200, project_control.command(app.center, body))
+        if self.path == "/api/challenge":
+            if not set(body) <= {"preset", "customJson"} or "preset" not in body:
+                raise ValueError()
+            if not isinstance(body["preset"], str) or not isinstance(body.get("customJson", ""), str):
+                raise ValueError()
+            result = challenge.run_challenge(app.home, body["preset"], body.get("customJson", ""))
+            if result.get("aiEnabled"):
+                result["id"] = app.record_challenge_run(result)
+            return self.send(200, result)
+        if self.path == "/api/env_check":
+            if set(body) != {"source"} or not isinstance(body["source"], str):
+                raise ValueError()
+            return self.send(200, fengbai_sdk.inspect_script(body["source"]))
         if self.path == "/api/accounts/read" and not body:
             return self.send(200, account_store.read_vault(app.home))
         if self.path == "/api/accounts/save":

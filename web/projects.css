@@ -10,12 +10,42 @@
 .projectRow p{margin-top:4px}
 .hint{margin-top:14px}
 .deviceInput{display:grid;gap:6px;font-size:13px}
-.deviceInput input{min-width:0;width:100%}
+.deviceInput input,.deviceInput select,.deviceInput textarea{min-width:0;width:100%}
+.deviceInput textarea{border:1px solid var(--rule);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:12px;line-height:1.6;resize:vertical;background:#f9fafd}
+.presets{display:flex;flex-wrap:wrap;gap:8px}
+.presetBtn{padding:5px 11px;border-radius:999px;font-size:12px;border:1px solid var(--rule);background:#fff;color:var(--fg)}
+.presetBtn.active{background:#fff0eb;border-color:#f3ae9e;color:var(--red);font-weight:600}
+.challengeCard{padding:22px 26px;margin:18px 0;background:linear-gradient(118deg,#fff8f4 0%,#fff 60%);border-color:#f3d6ca}
+.challengeCard h2{font-size:20px;margin:4px 0}
+.challengeGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-top:14px}
+.challengeEditor{width:100%;min-height:152px;border:1px solid var(--rule);border-radius:10px;padding:12px;font-family:var(--mono);font-size:12px;line-height:1.6;background:#1e293b;color:#f8fafc;resize:vertical}
+.skeletonBox{background:#f5f7fa;border:1px solid var(--rule);border-radius:10px;padding:12px;font-size:12px;display:grid;gap:8px}
+.skeletonBox pre{margin:0;padding:10px;background:#eef2f7;color:#1e293b;font-size:11px;max-height:120px;overflow:auto}
+.challengeResult{margin-top:16px;padding:16px;border-radius:12px;border:1px solid var(--rule);background:#fff}
+.challengeResult.ok{border-color:#a7e3ce;background:#f4fcf9}
+.challengeResult.err{border-color:#f5c2b6;background:#fff8f6}
+.badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:2px 8px;border-radius:999px;background:#eef2ff;color:#3462c1;font-weight:600}
+.badge.green{background:#e6f7f1;color:var(--green)}
+.badge.amber{background:#fff3d9;color:#9a5b05}
+.badge.red{background:#fff0e9;color:#cc4222}
+.reportCanvas{width:100%;height:auto;border-radius:12px;border:1px solid var(--rule);display:block;background:#182235}
+.depList{display:flex;flex-wrap:wrap;gap:6px}
+.checkRow{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--fg)}
+.checkRow input{width:auto}
+.pairBox{background:#f0f5ff;border:1px dashed #9eb7ea;border-radius:10px;padding:12px}
+.noPad{padding:0}
+.mt6{margin-top:6px}
+.mt8{margin-top:8px}
+.mt12{margin-top:12px}
+.textOk{color:var(--green)}
+.textErr{color:var(--red)}
+.textWarn{color:#9a5b05}
+.textWeak{color:var(--weak)}
 #opError{color:var(--red)}
 #opError:empty{display:none}
 #modal pre{overflow:auto;max-height:32vh}
 #modal code{font-size:12px}
 #modal .dialogBody{grid-template-columns:minmax(0,1fr)}
 body>aside{overflow:auto}
-@media(max-width:1000px){.projectOverview{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:680px){.launchpad,.projectBlock{padding:16px}.projectOverview{gap:12px}}
+@media(max-width:1000px){.projectOverview,.challengeGrid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:680px){.launchpad,.projectBlock,.challengeCard{padding:16px}.projectOverview{gap:12px}}

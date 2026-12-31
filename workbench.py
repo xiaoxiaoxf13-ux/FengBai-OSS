@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
 import sqlite3
 import threading
 import uuid
@@ -12,17 +13,41 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import challenge
 import demo
 import jobs
 import model_provider
 import project_runs
 from sync_center import SyncCenter
 
-VERSION = "0.2.0-alpha.1"
+VERSION = "0.3.0-alpha.1"
+INTERVAL_MINUTES = {"15m": 15, "30m": 30, "1h": 60, "2h": 120, "4h": 240, "6h": 360, "12h": 720}
+MAX_RUN_DIRS = 200
 BUILTINS = (
     dict(id="repair", revision="1", name="字段变更与断点续跑", ready=True, reason="", kind="repair"),
     dict(id="sample", revision="1", name="分批数据汇总", ready=True, reason="", kind="sample"),
 )
+
+
+def validate_schedule(at: str) -> str:
+    """Validate single HH:MM, multi HH:MM,HH:MM, or every:<interval> expressions."""
+    if not isinstance(at, str):
+        raise ValueError("invalid time")
+    at = at.strip()
+    if not at:
+        return ""
+    if at.startswith("every:"):
+        token = at[6:]
+        if token not in INTERVAL_MINUTES:
+            raise ValueError("invalid interval")
+        return "every:" + token
+    parts = [p.strip() for p in at.split(",")]
+    if not 1 <= len(parts) <= 6:
+        raise ValueError("invalid time")
+    for p in parts:
+        if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", p):
+            raise ValueError("invalid time")
+    return ",".join(sorted(set(parts)))
 
 
 class Conflict(Exception):
@@ -71,6 +96,21 @@ class Workbench:
                 );
             """)
             db.execute("UPDATE runs SET status='interrupted', ended=? WHERE status='running'", (stamp(),))
+        self.cleanup_runs()
+
+    def cleanup_runs(self, keep: int = MAX_RUN_DIRS) -> None:
+        try:
+            with self.db() as db:
+                protected = {r[0] for r in db.execute("SELECT id FROM runs WHERE status IN ('running','needs_fix')")}
+            dirs = [p for p in self.runs.iterdir()
+                    if p.is_dir() and not p.is_symlink() and p.name not in protected]
+            if len(dirs) <= keep:
+                return
+            dirs.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            for old in dirs[keep:]:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
 
     @contextmanager
     def db(self):
@@ -98,7 +138,11 @@ class Workbench:
 
     def task(self, key, revision):
         task = next((x for x in self.tasks() if x["id"] == key), None)
-        if task is None or task["revision"] != revision:
+        if task is None:
+            raise Conflict("任务已变更，请刷新后重新确认。")
+        if task["revision"] != revision:
+            if task.get("active_revision") == revision:
+                return {**task, "revision": revision, "ready": True}
             raise Conflict("任务已变更，请刷新后重新确认。")
         if not task["ready"]:
             raise Conflict("任务不可用，请先检查本机脚本及授权。")
@@ -107,21 +151,28 @@ class Workbench:
     def schedule(self, key, revision, at):
         if key == "repair":
             raise ValueError("interactive task")
-        if not isinstance(at, str) or (at and not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", at)):
-            raise ValueError("invalid time")
+        at = validate_schedule(at)
         with self.lock, self.db() as db:
             if not at:
-                if not any(t["id"] == key and t["revision"] == revision for t in self.tasks()):
+                if not any(t["id"] == key and (t["revision"] == revision or t.get("active_revision") == revision)
+                           for t in self.tasks()):
                     raise Conflict("任务已变更，请刷新后重新确认。")
-                # Keep today's claim across disable/enable, including a time change.
-                db.execute("UPDATE plans SET at='' WHERE task=? AND revision=?", (key, revision))
+                # Clear plan by task identity so disabling a migrated v2 schedule never leaves v1 active.
+                db.execute("UPDATE plans SET at='', revision=? WHERE task=?", (revision, key))
             else:
                 self.task(key, revision)
-                db.execute("""INSERT INTO plans(task,revision,at) VALUES(?,?,?)
-                    ON CONFLICT(task) DO UPDATE SET revision=excluded.revision,at=excluded.at""",
-                           (key, revision, at))
+                prev = db.execute("SELECT at,last_day FROM plans WHERE task=?", (key,)).fetchone()
+                if prev and prev["at"] == at:
+                    db.execute("UPDATE plans SET revision=?,at=? WHERE task=?", (revision, at, key))
+                elif prev and prev["at"] and prev["at"] != at:
+                    # Changing schedule slots allows newly added future slots on the same day.
+                    db.execute("UPDATE plans SET revision=?,at=?,last_day='' WHERE task=?", (revision, at, key))
+                else:
+                    db.execute("""INSERT INTO plans(task,revision,at) VALUES(?,?,?)
+                        ON CONFLICT(task) DO UPDATE SET revision=excluded.revision,at=excluded.at""",
+                               (key, revision, at))
 
-    def launch(self, key, revision, *, resume=None, day=None):
+    def launch(self, key, revision, *, resume=None, day=None, trigger_label=None):
         with self.lock:
             if self.stopping.is_set():
                 raise Conflict("服务正在关闭。")
@@ -130,7 +181,7 @@ class Workbench:
                 if db.execute("SELECT 1 FROM runs WHERE task=? AND status='running'", (key,)).fetchone():
                     raise Conflict("该任务正在运行，请勿重复提交。")
                 if day:
-                    # Claim this minute and record the run in one transaction.
+                    # Claim this slot and record the run in one transaction.
                     result = db.execute("""UPDATE plans SET last_day=? WHERE task=? AND revision=?
                         AND last_day<>?""", (day, key, revision, day))
                     if not result.rowcount:
@@ -145,11 +196,26 @@ class Workbench:
                     rid = resume
                 else:
                     rid = uuid.uuid4().hex
+                    mode = trigger_label or ("daily" if day else "manual")
                     db.execute("""INSERT INTO runs(id,task,name,trigger,status,started)
                         VALUES(?,?,?,?,'running',?)""",
-                               (rid, key, task["name"], "daily" if day else "manual", stamp()))
+                               (rid, key, task["name"], mode, stamp()))
             self.worker.submit(self._execute, task, rid, resume is not None)
             return rid
+
+    def record_challenge_run(self, result: dict) -> str:
+        rid = uuid.uuid4().hex
+        status = result.get("status", "failed")
+        if status not in ("success", "failed"):
+            status = "failed"
+        title = f"AI 自愈靶场 · {result.get('presetTitle') or result.get('preset', '')}"
+        detail = {k: v for k, v in result.items() if k != "aiEnabled"}
+        ts = stamp()
+        with self.db() as db:
+            db.execute("""INSERT INTO runs(id,task,name,trigger,status,started,ended,detail)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                       (rid, "challenge", title, "challenge", status, ts, ts, json.dumps(detail, ensure_ascii=False)))
+        return rid
 
     def _execute(self, task, rid, resume):
         target = self.runs / rid
@@ -176,17 +242,57 @@ class Workbench:
 
     def tick(self, moment):
         today = moment.date().isoformat()
+        hhmm = moment.strftime("%H:%M")
         with self.lock:
+            task_map = {t["id"]: t for t in self.tasks()}
             with self.db() as db:
-                items = db.execute("SELECT * FROM plans WHERE at=? AND last_day<>?",
-                                   (moment.strftime("%H:%M"), today)).fetchall()
+                items = db.execute("SELECT * FROM plans WHERE at<>''").fetchall()
             for plan in items:
                 try:
-                    self.launch(plan["task"], plan["revision"], day=today)
-                except Conflict:
-                    # A busy or unavailable job must not be retried every few seconds.
-                    with self.db() as db:
-                        db.execute("UPDATE plans SET last_day=? WHERE task=?", (today, plan["task"]))
+                    at = plan["at"]
+                    last = plan["last_day"]
+                    slot_key = ""
+                    trigger_label = "daily"
+                    if at.startswith("every:"):
+                        minutes = INTERVAL_MINUTES.get(at[6:])
+                        if not minutes:
+                            continue
+                        trigger_label = "interval"
+                        if last and "T" in last:
+                            try:
+                                prev = datetime.fromisoformat(last)
+                                if (prev.tzinfo is None) == (moment.tzinfo is None):
+                                    if (moment - prev).total_seconds() < minutes * 60:
+                                        continue
+                            except ValueError:
+                                pass
+                        slot_key = moment.isoformat(timespec="minutes")
+                    else:
+                        times = [p.strip() for p in at.split(",") if p.strip()]
+                        if hhmm not in times:
+                            continue
+                        slot_key = today if len(times) == 1 else f"{today}@{hhmm}"
+                        if last == slot_key:
+                            continue
+                    rev = plan["revision"]
+                    tinfo = task_map.get(plan["task"])
+                    if tinfo and tinfo["kind"] == "project":
+                        act_rev = tinfo.get("active_revision")
+                        if not act_rev:
+                            continue
+                        if act_rev != rev:
+                            with self.db() as db:
+                                db.execute("UPDATE plans SET revision=? WHERE task=?", (act_rev, plan["task"]))
+                            rev = act_rev
+                    try:
+                        self.launch(plan["task"], rev, day=slot_key, trigger_label=trigger_label)
+                    except Conflict as exc:
+                        # Only lock today's slot when the task is permanently unavailable; keep busy tasks clear.
+                        if "正在运行" not in str(exc):
+                            with self.db() as db:
+                                db.execute("UPDATE plans SET last_day=? WHERE task=?", (slot_key, plan["task"]))
+                except Exception:
+                    logging.exception("Scheduler failed for task %s", plan["task"])
 
     def _loop(self):
         while not self.stopping.is_set():
@@ -207,8 +313,12 @@ class Workbench:
             for task in tasks:
                 key = task["id"]
                 plan = plans.get(key)
-                task["at"] = plan["at"] if plan and plan["revision"] == task["revision"] else ""
-                task["fired"] = bool(task["at"] and plan["last_day"] == today)
+                valid_rev = plan and (
+                    plan["revision"] == task["revision"]
+                    or (task["kind"] == "project" and bool(task.get("active_revision")))
+                )
+                task["at"] = plan["at"] if valid_rev else ""
+                task["fired"] = bool(task["at"] and plan["last_day"].startswith(today))
                 row = db.execute("SELECT * FROM runs WHERE task=? ORDER BY rowid DESC LIMIT 1", (key,)).fetchone()
                 task["latest"] = unpack(row) if row else None
             history = [unpack(r) for r in db.execute("SELECT * FROM runs ORDER BY rowid DESC LIMIT 12")]
@@ -220,7 +330,8 @@ class Workbench:
                 if d in counts:
                     counts[d][status] = n
         return dict(version=VERSION, time=current.isoformat(timespec="seconds"), tasks=tasks,
-                    ai=model_provider.describe(), sync=self.center.view(),
+                    ai=model_provider.ui_status(self.home), sync=self.center.view(),
+                    challenge=challenge.catalog(),
                     runs=history, total=total, active=active, days=counts)
 
     def history(self, page=1, task="", status="", size=25):

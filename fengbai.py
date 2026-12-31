@@ -11,8 +11,11 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 
+import fengbai_sdk
+from fengbai_sdk import healable, step, validate
 import jobs
 from project_store import Store, SAMPLE
 from server import HOST, Server
@@ -148,8 +151,26 @@ def main():
         item = Store(home).register(SAMPLE if sample else args.folder, sample=sample)
         print(f"本机项目 {item['project']} v{item['version']}  {item['digest']}，未同步、未执行。")
     elif args.command == "add":
-        job = jobs.register(home, args.script, args.name)
-        print(f"已登记 {job['id']}  {job['name']}，未执行。")
+        script_path = Path(args.script).expanduser()
+        if str(script_path).startswith(("\\\\", "//")):
+            raise ValueError("请选择可读取的本地 .py 文件")
+        script_path = script_path.resolve(strict=True)
+        if not script_path.is_file() or script_path.suffix.lower() != ".py":
+            raise ValueError("请选择可读取的本地 .py 文件")
+        inspection = fengbai_sdk.inspect_script(script_path)
+        if inspection["readyForAutoHeal"]:
+            with tempfile.TemporaryDirectory(prefix="fengbai-sdk-") as stage:
+                compiled = fengbai_sdk.compile_decorator_project(script_path, Path(stage), args.name)
+                item = Store(home).register(Path(stage))
+            print(f"已将单文件装饰器脚本登记为可自愈项目 {item['project']} v{item['version']}  {compiled['name']}，未执行。")
+            print(f"  采集步骤: {', '.join(inspection['steps'])}  自愈函数: {inspection['healable']}  校验: {inspection['validator'] or '默认非空检查'}")
+            if inspection["missing"]:
+                print(f"  ⚠ 当前 Python 缺少依赖: {', '.join(inspection['missing'])}")
+        else:
+            job = jobs.register(home, args.script, args.name)
+            print(f"已登记 {job['id']}  {job['name']}，未执行。")
+            if inspection["missing"]:
+                print(f"  ⚠ 当前 Python 缺少依赖: {', '.join(inspection['missing'])}")
     elif args.command == "remove":
         jobs.remove(home, args.id)
         print("已撤销后续运行授权，历史记录保留。")

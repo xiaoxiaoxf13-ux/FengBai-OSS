@@ -43,19 +43,31 @@ def command(center, data):
             if not changed.rowcount:
                 raise Stale("这条回执已经处理，或不允许发布。")
     elif action == "automatic" and keys == {"enabled"} and type(data["enabled"]) is bool:
-        if data["enabled"] and not ai.describe()["enabled"]:
+        if data["enabled"] and not ai.describe(center.home)["enabled"]:
             raise Stale("请先为主控配置 AI 验收。")
         center.auto = data["enabled"]
+    elif action == "auto_hotfix" and keys == {"project", "enabled"} and type(data["enabled"]) is bool:
+        store.set_hotfix(data["project"], data["enabled"])
+    elif action == "ai_save":
+        ai.save_config(center.home, {k: v for k, v in data.items() if k != "action"})
+        if not ai.describe(center.home)["enabled"]:
+            center.auto = False
+        return dict(ok=True, ai=ai.ui_status(center.home))
+    elif action == "ai_test":
+        draft = {k: v for k, v in data.items() if k != "action"} or None
+        return ai.test_model(center.home, draft=draft)
+    elif action == "ai_clear" and not keys:
+        center.auto = False
+        return dict(ok=True, ai=ai.clear_config(center.home))
     elif action == "codex" and not keys:
-        if ai.describe()["enabled"]:
+        if ai.describe(center.home)["enabled"]:
             raise Stale("已有模型入口启用。")
-        ai._codex_command()
-        os.environ["FENGBAI_AI"] = "codex"
-        if not ai.describe()["enabled"]:
-            raise Stale("无法启用 Codex，请检查模型与 CLI 配置。")
+        ai.save_config(center.home, {"provider": "codex", "model": "", "url": ""})
+        return dict(ok=True, ai=ai.ui_status(center.home))
     elif action == "ai_off" and not keys:
         center.auto = False
-        os.environ["FENGBAI_AI"] = "off"
+        ai.save_config(center.home, {"provider": "off"})
+        return dict(ok=True, ai=ai.ui_status(center.home))
     else:
         raise ValueError("Invalid project action")
     return {"ok": True}
